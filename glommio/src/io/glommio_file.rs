@@ -80,7 +80,7 @@ impl AdvisoryLockStateHolder {
 
     fn mark_locking<'a>(&'a self, file: &Path) -> Result<AdvisoryLockStateGuard<'a>> {
         self.state
-            .compare_exchange_weak(
+            .compare_exchange(
                 AdvisoryLockState::Unlocked as u8,
                 AdvisoryLockState::Locking as u8,
                 std::sync::atomic::Ordering::Relaxed,
@@ -102,7 +102,7 @@ impl AdvisoryLockStateHolder {
 
     fn abort_locking(&self) {
         self.state
-            .compare_exchange_weak(
+            .compare_exchange(
                 AdvisoryLockState::Locking as u8,
                 AdvisoryLockState::Unlocked as u8,
                 std::sync::atomic::Ordering::Relaxed,
@@ -113,7 +113,7 @@ impl AdvisoryLockStateHolder {
 
     fn mark_locked(&self) {
         self.state
-            .compare_exchange_weak(
+            .compare_exchange(
                 AdvisoryLockState::Locking as u8,
                 AdvisoryLockState::Locked as u8,
                 std::sync::atomic::Ordering::Relaxed,
@@ -124,7 +124,7 @@ impl AdvisoryLockStateHolder {
 
     fn unlock(&self) {
         self.state
-            .compare_exchange_weak(
+            .compare_exchange(
                 AdvisoryLockState::Locked as u8,
                 AdvisoryLockState::Unlocked as u8,
                 std::sync::atomic::Ordering::Relaxed,
@@ -755,5 +755,21 @@ pub(crate) mod test {
             sleep(Duration::from_millis(10)).await; // forces the reactor to run, which will drop the file
             assert!(!file_list().iter().any(|x| *x == gf_fd)); // file is gone
         });
+    }
+
+    #[test]
+    fn advisory_lock_state_transitions() {
+        let state = AdvisoryLockStateHolder::default();
+        let path = Path::new("lock");
+        let pending = state.mark_locking(path).unwrap();
+        assert!(state.mark_locking(path).is_err());
+        drop(pending);
+        assert_eq!(state.state(), AdvisoryLockState::Unlocked);
+
+        state.mark_locking(path).unwrap().commit();
+        assert_eq!(state.state(), AdvisoryLockState::Locked);
+        assert!(state.mark_locking(path).is_err());
+        state.unlock();
+        assert_eq!(state.state(), AdvisoryLockState::Unlocked);
     }
 }
